@@ -1,4 +1,5 @@
 from io import BytesIO
+from math import ceil, sqrt
 
 import pandas as pd
 from fastapi import FastAPI, File, HTTPException, UploadFile
@@ -9,6 +10,7 @@ REQUIRED_COLUMNS = {
     "Price", "Customer ID", "Country", "Revenue",
 }
 sales_data: pd.DataFrame | None = None
+stock_data: pd.DataFrame | None = None
 
 app = FastAPI(title="StockSense API", version="1.0.0")
 
@@ -52,6 +54,36 @@ async def upload_sales(file: UploadFile = File(...)):
     return {"message": "Sales uploaded", "rows": len(sales_data)}
 
 
+@app.post("/upload-stock")
+async def upload_stock(file: UploadFile = File(...)):
+    global stock_data
+    if not file.filename or not file.filename.lower().endswith(".csv"):
+        raise HTTPException(status_code=400, detail="Upload a .csv file.")
+    try:
+        uploaded = pd.read_csv(BytesIO(await file.read()), dtype={"StockCode": "string"})
+    except (UnicodeDecodeError, pd.errors.ParserError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=f"Could not read CSV: {exc}") from exc
+
+    required = {"StockCode", "CurrentStock", "LeadTimeWeeks"}
+    missing = sorted(required - set(uploaded.columns))
+    if missing:
+        raise HTTPException(status_code=400, detail=f"Stock CSV is missing required columns: {', '.join(missing)}")
+    if uploaded.empty:
+        raise HTTPException(status_code=400, detail="Stock CSV has a header but no stock rows.")
+
+    uploaded["CurrentStock"] = pd.to_numeric(uploaded["CurrentStock"], errors="coerce")
+    uploaded["LeadTimeWeeks"] = pd.to_numeric(uploaded["LeadTimeWeeks"], errors="coerce")
+    if uploaded[["StockCode", "CurrentStock", "LeadTimeWeeks"]].isna().any().any():
+        raise HTTPException(status_code=400, detail="StockCode, CurrentStock, and LeadTimeWeeks must be present and valid.")
+    if (uploaded["CurrentStock"] < 0).any() or (uploaded["LeadTimeWeeks"] <= 0).any():
+        raise HTTPException(status_code=400, detail="CurrentStock must be nonnegative and LeadTimeWeeks must be positive.")
+    if uploaded["StockCode"].duplicated().any():
+        raise HTTPException(status_code=400, detail="StockCode must be unique in the stock CSV.")
+
+    stock_data = uploaded
+    return {"message": "Stock uploaded", "products": len(stock_data)}
+
+
 def require_sales() -> pd.DataFrame:
     if sales_data is None:
         raise HTTPException(status_code=400, detail="Upload a sales CSV first using POST /upload.")
@@ -88,3 +120,81 @@ def monthly_trend():
         .sort_values("Month")
     )
     return monthly.to_dict("records")
+
+
+def complete_weekly_sales(data: pd.DataFrame) -> pd.DataFrame:
+    """Weekly quantities with Monday starts and incomplete dataset edge weeks removed."""
+    dated = data[["StockCode", "Quantity", "InvoiceDate"]].copy()
+    dated["WeekStart"] = dated["InvoiceDate"].dt.to_period("W-SUN").dt.start_time
+    first_date = pd.Timestamp(dated["InvoiceDate"].min())
+    last_date = pd.Timestamp(dated["InvoiceDate"].max())
+    first_week = pd.Timestamp(dated["WeekStart"].min())
+    last_week = pd.Timestamp(dated["WeekStart"].max())
+    start = first_week + (pd.Timedelta(days=7) if first_date.normalize() > first_week else pd.Timedelta(days=0))
+    end = last_week - (
+        pd.Timedelta(days=7)
+        if last_date.normalize() < (last_week + pd.Timedelta(days=6)).normalize()
+        else pd.Timedelta(days=0)
+    )
+    totals = dated.groupby(["StockCode", "WeekStart"], as_index=False)["Quantity"].sum()
+    totals = totals.loc[totals["WeekStart"].between(start, end)]
+    weeks = pd.date_range(start, end, freq="W-MON")
+
+    # Preserve each product's observed start, then fill all later weeks with zero.
+    starts = totals.groupby("StockCode")["WeekStart"].min()
+    grids = [
+        pd.DataFrame({"StockCode": code, "WeekStart": weeks[weeks >= first_sale]})
+        for code, first_sale in starts.items()
+    ]
+    if not grids:
+        return pd.DataFrame(columns=["StockCode", "WeekStart", "Quantity"])
+    grid = pd.concat(grids, ignore_index=True)
+    return (
+        grid.merge(totals, on=["StockCode", "WeekStart"], how="left")
+        .fillna({"Quantity": 0})
+        .sort_values(["StockCode", "WeekStart"], kind="stable")
+    )
+
+
+@app.get("/reorder")
+def reorder_suggestions():
+    sales = require_sales()
+    if stock_data is None:
+        raise HTTPException(status_code=400, detail="Upload stock first using POST /upload-stock.")
+
+    weekly = complete_weekly_sales(sales)
+    results = []
+    for row in stock_data.itertuples(index=False):
+        product = weekly.loc[weekly["StockCode"] == row.StockCode, "Quantity"]
+        if product.empty:
+            forecast = 0.0
+            deviation = 0.0
+        else:
+            last_12 = product.tail(12)
+            forecast = float(last_12.tail(4).mean())
+            deviation = float(last_12.std(ddof=1)) if len(last_12) > 1 else 0.0
+
+        lead_time = float(row.LeadTimeWeeks)
+        safety_stock = 1.65 * deviation * sqrt(lead_time)
+        reorder_point = forecast * lead_time + safety_stock
+        if row.CurrentStock <= reorder_point:
+            status = "Reorder"
+            suggested_qty = max(0, ceil(reorder_point + 4 * forecast - row.CurrentStock))
+        elif row.CurrentStock > reorder_point + 8 * forecast:
+            status = "Overstocked"
+            suggested_qty = 0
+        else:
+            status = "OK"
+            suggested_qty = 0
+
+        results.append({
+            "StockCode": row.StockCode,
+            "CurrentStock": row.CurrentStock,
+            "LeadTimeWeeks": lead_time,
+            "Forecast": round(forecast, 2),
+            "SafetyStock": round(safety_stock, 2),
+            "ReorderPoint": round(reorder_point, 2),
+            "Status": status,
+            "SuggestedQty": suggested_qty,
+        })
+    return results

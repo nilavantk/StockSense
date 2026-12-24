@@ -33,7 +33,9 @@ def remove_cancellations(frame):
         customer = row["Customer ID"]
         if pd.isna(customer):
             continue
-        key = (customer, row["StockCode"], row["Quantity"])
+        # Retail cancellations can carry the sale quantity as a negative value.
+        # Compare magnitudes so the cancellation reverses its matching sale.
+        key = (customer, row["StockCode"], abs(row["Quantity"]))
         if is_cancel.at[idx]:
             candidates = sales_by_key.get(key)
             if candidates:
