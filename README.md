@@ -1,0 +1,27 @@
+# StockSense
+
+## Run the API
+
+From the project root, create/activate a virtual environment if desired, install the Python dependencies, then start FastAPI:
+
+```powershell
+python -m pip install -r requirements.txt
+python -m uvicorn backend.main:app --reload
+```
+
+The API runs at `http://127.0.0.1:8000` and its interactive docs are at `http://127.0.0.1:8000/docs`.
+
+## Run the frontend
+
+Open a second PowerShell window:
+
+```powershell
+cd frontend
+Copy-Item .env.example .env
+npm install
+npm run dev
+```
+
+Vite prints the frontend URL (normally `http://localhost:5173`). The frontend reads the API base URL from `VITE_API_URL` in `frontend/.env`; the supplied example points to `http://127.0.0.1:8000`.
+
+In StockSense, upload `sample.csv` as Sales data and `stock.csv` as Stock data. The backend keeps uploaded data in memory, so upload both again after restarting the API.

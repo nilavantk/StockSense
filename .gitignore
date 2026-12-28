@@ -2,4 +2,9 @@ online_retail_II.xlsx
 clean_sales.csv
 weekly_sales.csv
 StockSense.postman_collection.json
+frontend/node_modules/
+frontend/dist/
+frontend/.env
+__pycache__/
+*.py[cod]
 
