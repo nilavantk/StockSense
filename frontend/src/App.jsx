@@ -45,10 +45,10 @@ export default function App() {
   const [decisions, setDecisions] = useState({}); const [error, setError] = useState(''); const [loading, setLoading] = useState(false); const [query, setQuery] = useState(''); const [filter, setFilter] = useState('All statuses'); const [editing, setEditing] = useState(null)
   const refresh = useCallback(async () => {
     setError(''); setLoading(true)
+    request('/bought-together').then(setBoughtTogether).catch(() => setBoughtTogether([]))
     try {
       const [m, t, s] = await Promise.all(['/monthly-trend', '/top-products', '/slow-products'].map(path => request(path)))
       setMonthly(m); setTop(t); setSlow(s); setSalesReady(true)
-      setBoughtTogether(await request('/bought-together').catch(() => []))
       try { const r = await request('/reorder'); setOrders(r); setStockReady(true) }
       catch { setOrders([]); setStockReady(false) }
     } catch (err) { setError(err.message) } finally { setLoading(false) }
