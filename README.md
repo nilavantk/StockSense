@@ -36,3 +36,14 @@ python train_lgbm.py
 ```
 
 The script uses the same 8 test weeks and 160 product-week predictions as `backtest.py`, prints LightGBM, moving-average, and naive metrics, and writes `lgbm_results.csv` in the project root. It does not change the API.
+
+## Run the scaled LightGBM v2 experiment
+
+Run the v1 script first if `lgbm_results.csv` does not already exist, then run from the project root:
+
+```powershell
+python train_lgbm.py
+python train_lgbm_v2.py
+```
+
+V2 selects its objective, tree count, and learning rate using the 8 weeks immediately before the test period. It then makes the 160 test predictions once, compares them with v1 and the two baselines, and writes `lgbm_v2_results.csv`.
