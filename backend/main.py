@@ -132,7 +132,23 @@ def bought_together():
     })
     if rules.empty:
         return []
-    return rules.sort_values("lift", ascending=False, kind="stable").to_dict("records")
+    ranked = rules.sort_values(["lift", "confidence"], ascending=[False, False], kind="stable")
+    selected = []
+    used_products = set()
+    for row in ranked.to_dict("records"):
+        products = {
+            product.strip()
+            for field in ("antecedent_products", "consequent_products")
+            for product in str(row[field]).split("|")
+            if product.strip()
+        }
+        if products & used_products:
+            continue
+        selected.append(row)
+        used_products.update(products)
+        if len(selected) == 10:
+            break
+    return selected
 
 
 @app.get("/monthly-trend")
