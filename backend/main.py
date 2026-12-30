@@ -1,5 +1,6 @@
 from io import BytesIO
 from math import ceil, sqrt
+import os
 from pathlib import Path
 
 import pandas as pd
@@ -15,9 +16,13 @@ sales_data: pd.DataFrame | None = None
 stock_data: pd.DataFrame | None = None
 
 app = FastAPI(title="StockSense API", version="1.0.0")
+frontend_url = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
+allowed_origins = ["http://localhost:5173", "http://127.0.0.1:5173"]
+if frontend_url and frontend_url not in allowed_origins:
+    allowed_origins.append(frontend_url)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
