@@ -1,5 +1,6 @@
 from io import BytesIO
 from math import ceil, sqrt
+from pathlib import Path
 
 import pandas as pd
 from fastapi import FastAPI, File, HTTPException, UploadFile
@@ -21,6 +22,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+RULES_PATH = Path(__file__).resolve().parent.parent / "rules.csv"
 
 
 @app.get("/")
@@ -116,6 +118,21 @@ def top_products():
 def slow_products():
     totals = product_totals(require_sales())
     return totals.sort_values(["Quantity", "StockCode"], ascending=[True, True]).head(10).to_dict("records")
+
+
+@app.get("/bought-together")
+def bought_together():
+    if not RULES_PATH.exists():
+        raise HTTPException(status_code=404, detail="Rules have not been mined yet. Run python mine_rules.py.")
+    rules = pd.read_csv(RULES_PATH, dtype={
+        "antecedent_products": "string",
+        "antecedent_names": "string",
+        "consequent_products": "string",
+        "consequent_names": "string",
+    })
+    if rules.empty:
+        return []
+    return rules.sort_values("lift", ascending=False, kind="stable").to_dict("records")
 
 
 @app.get("/monthly-trend")
